@@ -83,8 +83,9 @@ def _image_stamp(name: str) -> str:
 
 
 HERMES_VERSION = _image_stamp("HERMES_VERSION") or os.environ.get("HERMES_REF", "").strip()
+TEMPLATE_BUILD = _image_stamp("TEMPLATE_BUILD")
 print(f"[server] Hermes {HERMES_VERSION or 'unknown'}, "
-      f"template build {_image_stamp('TEMPLATE_BUILD') or 'unknown'}", flush=True)
+      f"template build {TEMPLATE_BUILD or 'unknown'}", flush=True)
 
 # v0.23.4 added pluggable config backends (hermes_cli/config_backend.py). A
 # HERMES_CONFIG_BACKEND Railway variable naming anything but the file backend
@@ -3317,6 +3318,7 @@ async def api_status(request: Request):
     storage = await _dashboard_storage_status()
     return JSONResponse({"gateway": gw.status(), "providers": providers,
                          "channels": channels, "hermes_version": HERMES_VERSION,
+                         "template_build": TEMPLATE_BUILD,
                          "storage": storage,
                          "preparation": preparation,
                          "hindsight_configured": _hindsight_configured(),

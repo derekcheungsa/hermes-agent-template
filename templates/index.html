@@ -1119,6 +1119,7 @@
         <span class="version-badge-label">Hermes</span>
         <span class="version-badge-value" x-text="hermesVersion || '—'"></span>
       </div>
+      <div class="version-badge-hint" x-show="templateBuild" x-text="'Build ' + templateBuild"></div>
       <div class="version-badge-hint">What's new &amp; older versions →</div>
     </div>
 
@@ -2586,6 +2587,8 @@ function app() {
     // Never hardcoded here — it must stay correct when a deployment is pinned
     // to an older release via the Railway variable.
     hermesVersion: '',
+    // Which published image this is; changes when a redeploy picks up a new one.
+    templateBuild: '',
 
     tools,
 
@@ -3117,6 +3120,7 @@ function app() {
           this.status = d; this.gw = d.gateway||{};
           this.paused = d.paused || null;
           if (d.hermes_version) this.hermesVersion = d.hermes_version;
+          this.templateBuild = d.template_build || '';
           if (d.preparation?.state === 'ready' && this.configNeedsLoad) await this.loadConfig();
         }
       } catch {}
