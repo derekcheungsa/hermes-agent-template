@@ -77,7 +77,7 @@ Message your Telegram bot. If you're a new user, a pairing request will appear i
 | `API_SERVER_ENABLED` | `false` | Set `true` to expose the OpenAI-compatible API at `/v1` (see below) |
 | `API_SERVER_KEY` | *(unset)* | **Required** when the API is enabled — Bearer token clients must send. Use a strong random value (`openssl rand -hex 32`) |
 | `API_SERVER_MODEL_NAME` | `hermes-agent` | Model id reported by `/v1/models` and accepted by `/v1/chat/completions` |
-| `HERMES_REF` | *(pinned in Dockerfile)* | Development override for the Hermes Agent git ref. For production upgrades, use the matching template release branch so version-specific compatibility changes ship with it — see [Updating Hermes](#updating-hermes). |
+| `HERMES_REF` | *(pinned in Dockerfile)* | Development override for services that build from the repository. It has no effect on the ready-made image; to choose a version there, use its image tag — see [Updating Hermes](#updating-hermes). |
 
 All other configuration (LLM provider, model, channels, tools) is managed through the admin dashboard.
 
