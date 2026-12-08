@@ -3573,6 +3573,51 @@ async def api_config_reset(request: Request):
         return JSONResponse({"ok": True})
 
 
+# Current models missing from the list Hermes v0.23.4 ships. Re-check on a bump.
+EXTRA_MODELS = {"anthropic": ["claude-sonnet-5-5", "claude-haiku-5-5"]}
+
+
+def _suggested_models(provider: str) -> list[dict]:
+    """Models to offer for a Hermes provider id, from the installed Hermes itself.
+
+    OpenRouter's list is checked against its live catalog, so retired models and
+    models without tool calling drop out. The rest is the list Hermes ships, so it
+    moves forward with HERMES_REF instead of going stale in our HTML.
+    """
+    from hermes_cli import models as hermes_models
+    if provider == "openrouter":
+        return [{"id": mid, "note": note} for mid, note in hermes_models.fetch_openrouter_models()]
+    # provider_model_ids() reads models.dev/live lists, which omit newer GLM and
+    # NVIDIA models when no key is saved, so it only fills in for an empty list.
+    ids = list(hermes_models.static_catalog(provider)) or list(hermes_models.provider_model_ids(provider))
+    if provider == "anthropic":
+        # Anthropic's own ids use hyphens; v0.23.4 lists one with a dot.
+        ids = [mid.replace(".", "-") for mid in ids]
+    withdrawn = getattr(hermes_models, "_OPENCODE_FREE_EXCLUDED_MODELS", ()) if provider.startswith("opencode-") else ()
+    ids = EXTRA_MODELS.get(provider, []) + ids
+    return [{"id": mid, "note": ""} for mid in dict.fromkeys(ids) if mid not in withdrawn]
+
+
+async def api_models(request: Request) -> Response:
+    """GET /setup/api/models?env_key=OPENROUTER_API_KEY — model suggestions.
+
+    Needs no saved key. An empty list is a normal answer: the model field stays
+    free text, so a failure here must never block setup.
+    """
+    if err := guard(request): return err
+    env_key = request.query_params.get("env_key", "")
+    provider = "xai-oauth" if env_key == "XAI_OAUTH" else HERMES_PROVIDER_IDS.get(env_key)
+    # "custom" covers Fireworks, Novita, Atlas Cloud and user endpoints; Hermes
+    # answers it with OpenRouter's catalog, which those services don't serve.
+    if not provider or provider == "custom":
+        return JSONResponse({"models": []})
+    try:
+        return JSONResponse({"models": await asyncio.to_thread(_suggested_models, provider)})
+    except Exception as exc:
+        print(f"[models] could not list models for {provider}: {exc!r}", flush=True)
+        return JSONResponse({"models": []})
+
+
 async def api_test_provider(request: Request):
     """POST /setup/api/test-provider — verify a provider API key before saving.
 
@@ -5855,6 +5900,7 @@ routes = [
     Route("/setup/api/gateway/stop",            api_gw_stop,         methods=["POST"]),
     Route("/setup/api/gateway/restart",         api_gw_restart,      methods=["POST"]),
     Route("/setup/api/config/reset",            api_config_reset,    methods=["POST"]),
+    Route("/setup/api/models",                   api_models),
     Route("/setup/api/test-provider",           api_test_provider,   methods=["POST"]),
     Route("/setup/api/pause/resume",            api_estop_resume,    methods=["POST"]),
     Route("/setup/api/pairing/pending",         api_pairing_pending),

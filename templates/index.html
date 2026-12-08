@@ -1284,21 +1284,19 @@
 
           <div class="field-gap" x-show="selectedProvider && providerMap[selectedProvider]?.isOauth !== 'codex'">
             <label class="field-label">LLM Model</label>
+            <select x-show="modelChoices.length" x-cloak aria-label="Pick a suggested model" style="margin-bottom:8px;"
+                    @change="if ($event.target.value) vars.LLM_MODEL = pickedModel = $event.target.value; $event.target.value = ''">
+              <option value="">Pick a model…</option>
+              <template x-for="m in modelChoices" :key="m.id">
+                <option :value="m.id" x-text="m.note ? m.id + ' (' + m.note + ')' : m.id"></option>
+              </template>
+            </select>
             <input type="text" :value="vars.LLM_MODEL||''" @input="vars.LLM_MODEL=$event.target.value"
-                   :placeholder="providerMap[selectedProvider]?.modelPlaceholder || (selectedProvider === 'xAI Grok (SuperGrok)' || selectedProvider === 'xAI' ? 'e.g. grok-4.3'
-                     : selectedProvider === 'Anthropic (Claude)' ? 'e.g. claude-sonnet-4-20250514'
-                     : selectedProvider === 'AWS Bedrock' ? 'e.g. anthropic.claude-3-5-sonnet-20241022-v2:0'
-                     : selectedProvider === 'Fireworks AI' ? 'e.g. accounts/fireworks/models/llama-v3p1-70b-instruct'
-                     : selectedProvider === 'MiniMax' || selectedProvider === 'MiniMax (China)' ? 'e.g. MiniMax-M3'
-                     : selectedProvider === 'Custom Endpoint' || selectedProvider === 'Azure Foundry' ? 'model-id as required by the endpoint'
-                     : 'e.g. openai/gpt-4o-mini  or  deepseek/deepseek-chat')">
+                   :placeholder="providerMap[selectedProvider]?.modelPlaceholder || (modelChoices.length ? 'or type a model ID' : 'model ID, as your provider writes it')">
             <p class="hint" x-show="providerMap[selectedProvider]?.modelHint" x-text="providerMap[selectedProvider]?.modelHint"></p>
-            <p class="hint" x-show="selectedProvider === 'xAI Grok (SuperGrok)' || selectedProvider === 'xAI'">e.g. <code>grok-4.3</code>, <code>grok-4.20-0309-reasoning</code></p>
-            <p class="hint" x-show="selectedProvider === 'Anthropic (Claude)'">e.g. <code>claude-sonnet-4-20250514</code>, <code>claude-opus-4-20250115</code></p>
-            <p class="hint" x-show="selectedProvider === 'AWS Bedrock'">e.g. <code>anthropic.claude-3-5-sonnet-20241022-v2:0</code>, <code>us.meta.llama3-2-90b-instruct-v1:0</code></p>
+            <p class="hint" x-show="modelChoices.length">The list comes from your installed Hermes version. You can also type any other model ID your provider offers.</p>
+            <p class="hint" x-show="selectedProvider === 'OpenRouter'">OpenRouter IDs look like <code>provider/model-name</code>. Models marked <strong>free</strong> cost nothing but have daily limits.</p>
             <p class="hint" x-show="selectedProvider === 'Fireworks AI'">Format: <code>accounts/fireworks/models/&lt;model-id&gt;</code></p>
-            <p class="hint" x-show="selectedProvider === 'MiniMax' || selectedProvider === 'MiniMax (China)'">e.g. <code>MiniMax-M3</code>, <code>MiniMax-M2.7</code></p>
-            <p class="hint" x-show="!['xAI Grok (SuperGrok)','xAI','Anthropic (Claude)','AWS Bedrock','Fireworks AI','Atlas Cloud','MiniMax','MiniMax (China)','Custom Endpoint','Azure Foundry','9Router','OmniRoute'].includes(selectedProvider) && selectedProvider">Check your provider's docs for model names. OpenRouter format: <code>provider/model-name</code></p>
           </div>
         </div>
 
@@ -1382,7 +1380,7 @@
           <template x-if="xai.status === 'authorized'">
             <div style="text-align:center;padding:6px 0;">
               <p style="color:var(--green);font-size:13px;margin:0 0 4px;">✓ SuperGrok authorised</p>
-              <p class="hint" style="margin:0;">Gateway is restarting with xAI OAuth. Set model below (e.g. <code>grok-4.3</code>).</p>
+              <p class="hint" style="margin:0;">Gateway is restarting with xAI OAuth. Set model below (e.g. <code>grok-4.6</code>).</p>
             </div>
           </template>
 
@@ -2018,11 +2016,11 @@
             </li>
             <li>
               OpenRouter offers many models, including free ones. To get started, you can pick a free model such as:
-              <span class="step-note"><code>nvidia/llama-3.3-nemotron-super-49b-v1:free</code></span>
+              <span class="step-note"><code>nvidia/nemotron-3.5-lightning:free</code></span>
               <span class="step-note">Browse all available models at <a href="https://openrouter.ai/models" target="_blank" rel="noopener">openrouter.ai/models</a> — filter by "Free" to see no-cost options.</span>
             </li>
             <li>
-              Head over to the <strong>Setup</strong> page (left sidebar), select <strong>OpenRouter</strong> as provider, paste your API key, and enter the model name.
+              Head over to the <strong>Setup</strong> page (left sidebar), select <strong>OpenRouter</strong> as provider, paste your API key, and pick a model from the list (free ones are marked).
               <span class="step-note">
                 Want a different provider (Anthropic, DeepSeek, Groq, Cerebras, Mistral, etc.)? Open the
                 <a href="/?force=1" style="color:var(--accent2);">Hermes Dashboard</a> from the sidebar — the
@@ -2659,6 +2657,8 @@ function app() {
     codex: { connected: false, status: 'not_connected', busy: false, error: '', models: [], confirmedModel: '', modelsLoading: false, modelsError: '', timer: null, sequence: 0 },
 
     selectedProvider: '',
+    modelChoices: [],
+    pickedModel: '',
 
     channelsEnabled: {
       telegram: false, discord: false, slack: false,
@@ -2728,12 +2728,31 @@ function app() {
       if (this.providerMap[this.selectedProvider]?.key === envKey && (this.vars[envKey] || '') === key) this.testState = result;
     },
 
+    async loadModelChoices() {
+      const name = this.selectedProvider;
+      const p = this.providerMap[name];
+      const envKey = p?.isOauth === 'xai' ? 'XAI_OAUTH' : p?.key;
+      this.modelChoices = [];
+      if (!envKey) return;
+      let models = [];
+      try {
+        const r = await fetch('/setup/api/models?env_key=' + encodeURIComponent(envKey));
+        if (r.ok) models = (await r.json()).models || [];
+      } catch (e) { /* the model field still takes free text */ }
+      // Drop a late answer for a provider that is no longer selected.
+      if (this.selectedProvider === name) this.modelChoices = models;
+    },
+
     onProviderChange() {
       this.resetKeyTest();
+      this.loadModelChoices();
       const p = this.providerMap[this.selectedProvider];
       if (!p) return;
       // Load the per-provider stored model so the model field pre-fills.
       const storedModel = p.modelKey ? this.vars[p.modelKey] : null;
+      // A model picked from the last provider's list doesn't belong to this one.
+      if (this.pickedModel && this.vars.LLM_MODEL === this.pickedModel) this.vars.LLM_MODEL = '';
+      this.pickedModel = '';
       if (storedModel) this.vars.LLM_MODEL = storedModel;
       else if (p.isOauth === 'codex') this.vars.LLM_MODEL = '';
       else if (p.defaultModel) this.vars.LLM_MODEL = p.defaultModel;
@@ -2958,7 +2977,7 @@ function app() {
         const r = await fetch('/setup/api/oauth/xai/start', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: this.vars.LLM_MODEL || 'grok-4.3' }),
+          body: JSON.stringify({ model: this.vars.LLM_MODEL || 'grok-4.6' }),
         });
         const d = await r.json();
         if (!r.ok) { this.xai.error = d.error || 'Failed to start OAuth'; this.xai.loading = false; return; }
@@ -3007,7 +3026,8 @@ function app() {
           this.configRevision = d.config_revision;
           this.modelProvider = d.model_config?.provider || '';
           this.codex.confirmedModel = this.modelProvider === 'openai-codex' ? d.model_config.model : '';
-          if (d.model_config?.model) this.vars.LLM_MODEL = d.model_config.model;
+          // Before setup, config.yaml only holds Hermes' sample model: don't pre-fill it.
+          if (d.model_config?.model && (d.config_complete || !['', 'auto'].includes(this.modelProvider))) this.vars.LLM_MODEL = d.model_config.model;
           if (d.model_config?.provider === 'openai-codex') this.vars._MODEL_OPENAI_CODEX = d.model_config.model;
           this.configNeedsLoad = false;
           // Refresh xAI OAuth status (drives configuredProviders computed getter).

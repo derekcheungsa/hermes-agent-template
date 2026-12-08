@@ -29,7 +29,7 @@ For ChatGPT, deploy first, then select **ChatGPT (OAuth)** in Setup and authoriz
 
 1. Register for free at [OpenRouter](https://openrouter.ai/)
 2. Create an API key from your [OpenRouter dashboard](https://openrouter.ai/keys)
-3. Pick a free model from the [model list sorted by price](https://openrouter.ai/models?order=pricing-low-to-high) (e.g. `google/gemma-3-1b-it:free`, `meta-llama/llama-3.1-8b-instruct:free`)
+3. Pick a free model from the [model list sorted by price](https://openrouter.ai/models?order=pricing-low-to-high) (e.g. `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3-ultra-550b-a55b:free`), or choose one marked "free" in the Setup page's model list
 
 ### 2. Set Up a Telegram Bot (fastest channel)
 
