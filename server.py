@@ -70,12 +70,21 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 HERMES_HOME = os.environ.get("HERMES_HOME", str(Path.home() / ".hermes"))
 ENV_FILE = Path(HERMES_HOME) / ".env"
 
-# The Hermes release this image pins. The Dockerfile promotes its `ARG
-# HERMES_REF` to an ENV so we can read it here; a Railway service variable of
-# the same name (the documented way to pin an older release) shadows that ENV,
-# so this always reflects what actually got built rather than a hardcoded
-# string that would go stale — or worse, misreport after a deliberate rollback.
-HERMES_VERSION = os.environ.get("HERMES_REF", "").strip()
+# The Hermes release this image was built with. Read from the file the
+# Dockerfile records, not the HERMES_REF variable: on a service that runs the
+# published image, a leftover HERMES_REF variable changes nothing in the image,
+# and trusting it would misreport the version and skip the pre-upgrade backup.
+# The variable is only a fallback for running server.py outside the image.
+def _image_stamp(name: str) -> str:
+    try:
+        return (Path(__file__).parent / name).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+HERMES_VERSION = _image_stamp("HERMES_VERSION") or os.environ.get("HERMES_REF", "").strip()
+print(f"[server] Hermes {HERMES_VERSION or 'unknown'}, "
+      f"template build {_image_stamp('TEMPLATE_BUILD') or 'unknown'}", flush=True)
 
 # v0.23.4 added pluggable config backends (hermes_cli/config_backend.py). A
 # HERMES_CONFIG_BACKEND Railway variable naming anything but the file backend

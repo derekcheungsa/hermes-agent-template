@@ -1,0 +1,82 @@
+# Publishes the image the Railway template runs, so that Redeploy on Railway
+# picks up the newest tested release.
+#   push to trial -> ghcr.io/<owner>/<repo>:trial    (try it on Railway first)
+#   push to main  -> ghcr.io/<owner>/<repo>:latest   (what students run)
+#                    ghcr.io/<owner>/<repo>:<hermes version>
+# Nothing is published unless the tests and a real startup pass.
+name: Publish image
+
+on:
+  push:
+    branches: [main, trial]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: |
+          docker build --platform linux/amd64 \
+            --build-arg TEMPLATE_BUILD="${GITHUB_REF_NAME}-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t candidate .
+          docker image ls candidate
+
+      - name: Run the tests
+        run: |
+          docker run --rm --entrypoint bash -v "$PWD:/repo:ro" candidate -c '
+            cp -r /repo /src && cd /src/tests && failed=0
+            for f in test_*.py; do
+              echo "== $f"
+              PYTHONPATH=/src:/src/tests timeout 300 /opt/hermes/venv/bin/python -m unittest "${f%.py}" > /tmp/out 2>&1 \
+                || { failed=1; tail -60 /tmp/out; }
+              grep -a "^Ran" /tmp/out || true
+            done
+            exit $failed'
+          node tests/test_chatgpt_oauth_ui.js
+
+      - name: Start it and wait until Hermes is ready
+        run: |
+          docker run -d --name smoke -p 127.0.0.1:8080:8080 -e PORT=8080 \
+            -e ADMIN_PASSWORD=ci-only -v smoke:/data candidate
+          for _ in $(seq 1 100); do
+            if curl -fs -m 5 http://127.0.0.1:8080/health | grep -q '"preparation":"ready"'; then
+              docker logs smoke 2>&1 | grep "template build"
+              exit 0
+            fi
+            sleep 3
+          done
+          docker logs smoke
+          exit 1
+
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="${IMAGE,,}"
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            tags="$(docker run --rm --entrypoint cat candidate /app/HERMES_VERSION) latest"
+          else
+            tags="trial"
+          fi
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in $tags; do
+            docker tag candidate "$image:$tag"
+            docker push "$image:$tag"
+            echo "Published \`$image:$tag\`" >> "$GITHUB_STEP_SUMMARY"
+          done

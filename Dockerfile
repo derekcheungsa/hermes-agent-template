@@ -111,7 +111,12 @@ COPY server.py /app/server.py
 COPY template_helpers/ /app/template_helpers/
 COPY templates/ /app/templates/
 COPY start.sh /app/start.sh
-RUN chmod +x /app/start.sh
+# Recorded as files because the service's variables can shadow an image's ENV.
+# TEMPLATE_BUILD identifies a published image (.github/workflows/image.yml).
+ARG TEMPLATE_BUILD=local
+RUN chmod +x /app/start.sh && \
+    echo "${HERMES_REF}" > /app/HERMES_VERSION && \
+    echo "${TEMPLATE_BUILD}" > /app/TEMPLATE_BUILD
 
 ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
 CMD ["/app/start.sh"]

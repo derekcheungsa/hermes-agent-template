@@ -187,11 +187,13 @@ Open `http://localhost:8080` and log in with `admin` / `changeme`.
 
 ## Updating Hermes
 
-This template pins a specific Hermes Agent release in the `Dockerfile` (`ARG HERMES_REF`, currently `v0.23.4`). To upgrade:
+The Railway template runs a ready-made image, `ghcr.io/derekcheungsa/hermes-agent-template:latest`. It holds the newest Hermes release tested with this template (currently `v0.23.4`).
 
-- **Recommended:** deploy the template's `release/<version>/<n>` branch for the Hermes version you want, choosing the highest available `<n>`. Each release includes changes needed for that upstream version; see the matching entry in What's New or `CHANGELOG.md` before upgrading an existing volume.
-- **To prepare a new template release:** audit the new upstream tag and update the Dockerfile pin together with any required compatibility code before publishing its release branch.
-- **For experimentation:** set a `HERMES_REF` service variable to override the Dockerfile's build arg. A version-only override skips the template compatibility changes and may break an existing volume. Older calendar-tag releases need their matching template branch; this release’s build uses the new PM runtime.
+- **To update on Railway:** open your service's **Deployments** tab, click the three dots on the latest deployment and choose **Redeploy**. Railway downloads the current `latest` image. Your data stays on the `/data` volume.
+- **If your service was deployed from the GitHub repository,** Redeploy reuses the code you already have. Press Ctrl/Cmd + K and choose **Deploy Latest Commit** instead.
+- **To stay on one Hermes version,** use its tag in place of `latest`, for example `ghcr.io/derekcheungsa/hermes-agent-template:v0.23.4`.
+
+**Publishing a new version (maintainers):** audit the new upstream tag and update `ARG HERMES_REF` in the `Dockerfile` together with any compatibility code. Push to the `trial` branch to publish the `trial` image and test it on Railway, then merge to `main` to publish `latest`. `.github/workflows/image.yml` runs the tests and starts the image before publishing either one. A `HERMES_REF` service variable only affects services that build from the repository; a version-only override skips the template compatibility changes and may break an existing volume.
 
 Before upgrading an existing volume, download a complete backup while its selected memory provider is still working. Also keep a consistent full `/data` volume backup with the gateway stopped, plus separate backups of external memory services. The Hermes ZIP covers Hermes-home data and supported provider files; a missing provider can prevent its external files from being discovered. It does not include external services or embedded PostgreSQL under `/data/.pg0`.
 
@@ -203,7 +205,7 @@ After an optional integration asks for a restart, use **Status → Apply depende
 
 For Email with authenticated senders, open **Hermes Dashboard → Channels → Email → Receiving MTA authserv-id** and enter the exact identifier from your receiving server’s topmost `Authentication-Results` header. Setup flags profiles missing this pin. An account can connect while rejecting incoming messages without it; send a new test email after saving. Do not infer the identifier from the IMAP hostname.
 
-Changing the release branch later changes the image, not the `/data` volume: an older image refuses a newer config schema, and changing the image does not reverse database migrations. So the first time a new Hermes release starts on a volume that already has data, the template saves an **automatic pre-upgrade backup** before any Hermes code runs. It is a standard Hermes backup ZIP, kept in `/data/.hermes/backups/` and shown in **Setup → Backup & Restore** with a Download button. To go back: download it, point the service at the previous release branch, and restore it from that release's Setup (which also lists it under Safety Snapshots). It holds the data as it was before the upgrade, so later changes are not in it; ChatGPT/xAI may need signing in again. If the volume lacks space for a second copy, the backup is skipped and Setup says so — download a backup yourself before upgrading a nearly full volume.
+Changing the image tag or release branch later changes the image, not the `/data` volume: an older image refuses a newer config schema, and changing the image does not reverse database migrations. So the first time a new Hermes release starts on a volume that already has data, the template saves an **automatic pre-upgrade backup** before any Hermes code runs. It is a standard Hermes backup ZIP, kept in `/data/.hermes/backups/` and shown in **Setup → Backup & Restore** with a Download button. To go back: download it, point the service at the previous version's image tag (or release branch), and restore it from that release's Setup (which also lists it under Safety Snapshots). It holds the data as it was before the upgrade, so later changes are not in it; ChatGPT/xAI may need signing in again. If the volume lacks space for a second copy, the backup is skipped and Setup says so — download a backup yourself before upgrading a nearly full volume.
 
 If you use named profiles, check each profile's `state.db` for outgoing final replies still marked `pending`, `attempting`, or `failed` before upgrading from v2026.9.21. v2026.9.21 could write these replies to a named profile's ledger even though boot recovery already checked the root ledger; v2026.9.24 fixes new writes but does not move old rows. The new image logs an advisory and continues when it finds such rows. A sender can make a new request, but that starts a new agent turn and may repeat tool calls or actions; a reply marked `attempting` may already have been delivered. Resolve important outstanding replies before redeploying, and do not copy rows between databases without a tested recovery plan.
 
@@ -213,7 +215,7 @@ Hermes v2026.9.24 distributes Hindsight as a catalog plugin instead of bundling 
 
 The upstream Bot Screen/Desktop viewer is not included in this Railway image. The browser dashboard and its Chat workspace picker remain available; screen viewing would require additional desktop packages and proxy support.
 
-The "Update" button inside the Hermes dashboard is a **no-op on Railway** (it detects a container install and refuses) — the image is immutable, so a runtime self-update wouldn't survive a redeploy. Use a matching template release branch and redeploy instead. When preparing a new Hermes release for this template, re-check install extras and every integration with upstream.
+The "Update" button inside the Hermes dashboard is a **no-op on Railway** (it detects a container install and refuses) — the image is immutable, so a runtime self-update wouldn't survive a redeploy. Redeploy the service instead, as described above. When preparing a new Hermes release for this template, re-check install extras and every integration with upstream.
 
 ## Credits
 
