@@ -11,8 +11,8 @@ release.
 
 ---
 
-## Unreleased
-**Hermes v0.23.4 · template-only**
+## release/v0.23.4/2 — December 12, 2026
+**Hermes v0.23.4 · minor (template-only)**
 
 ### New
 - **Claude Code (subscription)** provider in Setup: run Hermes on your own Claude Pro, Max or Ultra plan through Nous Research's experimental `claude-subscription-directsdk` plugin, with no Anthropic API key. The image now includes the Claude Code CLI; Setup installs the plugin, shows whether you are signed in, and switches the provider. You sign in yourself with `claude auth login` in `railway ssh`; Setup never reads or stores that login. See README → *Claude Code (subscription)* for billing and terms notes.
