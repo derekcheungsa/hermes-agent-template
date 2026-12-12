@@ -121,3 +121,35 @@ test('the configured-provider summary shows the saved model rather than a draft'
   app.vars.LLM_MODEL = 'unconfirmed-draft';
   assert.equal(app.configuredProviders.find(p => p.providerKey === 'ChatGPT (OAuth)').model, 'saved');
 });
+
+test('Claude subscription: a general Save never writes a Claude model under another provider', async () => {
+  const requests = [];
+  const app = fixture(async (url, options) => { requests.push([url, options]); return {ok: true, json: async () => ({})}; });
+  app.selectedProvider = 'Claude Code (subscription)';
+  app.vars = {LLM_MODEL: 'some/other-model'};
+  await app.saveConfig();
+  assert.equal(requests.length, 0);
+  assert.equal(app.saving, false);
+  assert.equal(app.notifications.at(-1)[1], false);
+  assert.equal(app.providerMap['Claude Code (subscription)'].modelKey, null);
+});
+
+test('Claude subscription: the status answer drives the card and the configured row', async () => {
+  const status = {cli: true, cli_version: '2.1.332', plugin: true, logged_in: true, plan: 'max', selected: true, model: 'opus', models: ['sonnet', 'opus']};
+  const app = fixture(async () => ({ok: true, json: async () => status}));
+  assert.equal(app.configuredProviders.some(p => p.name === 'Claude Code (subscription)'), false);
+  await app.loadClaude();
+  assert.equal(app.claude.loaded, true);
+  assert.equal(app.claude.pick, 'opus');
+  const row = app.configuredProviders.find(p => p.name === 'Claude Code (subscription)');
+  assert.equal(row.model, 'opus');
+});
+
+test('Claude subscription: a refused switch shows the reason and keeps the selection', async () => {
+  const app = fixture(async () => ({ok: false, status: 409, json: async () => ({error: 'Sign in first'})}));
+  app.selectedProvider = 'Claude Code (subscription)';
+  await app.useClaude();
+  assert.equal(app.claude.error, 'Sign in first');
+  assert.equal(app.claude.busy, false);
+  assert.equal(app.selectedProvider, 'Claude Code (subscription)');
+});

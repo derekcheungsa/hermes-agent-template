@@ -302,9 +302,31 @@ if re.fullmatch(r'v\\d+\\.\\d+\\.\\d+', ref):
     shutil.rmtree("/tmp/hermes-image-check", ignore_errors=True)
 
 
+def claude_code(version: str) -> None:
+    """Bake the official Claude Code CLI for the Claude subscription provider plugin.
+
+    The npm package ships Anthropic's own prebuilt binary; nothing is patched.
+    It lives outside /data, since the volume would hide an install made there.
+    """
+    if not version:
+        raise RuntimeError("claude_code needs a pinned version")
+    prefix = Path("/opt/claude-code")
+    subprocess.run(["npm", "install", "--global", "--prefix", str(prefix), "--no-fund", "--no-audit",
+                    f"@anthropic-ai/claude-code@{version}"], cwd="/", check=True)
+    Path("/usr/local/bin/claude").symlink_to(prefix / "bin/claude")
+    reported = subprocess.check_output(["/usr/local/bin/claude", "--version"], cwd="/", text=True).strip()
+    if not reported.startswith(version):
+        raise RuntimeError(f"Claude Code reports {reported!r}, expected {version}")
+    print(f"Claude Code CLI {reported}", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=("tools", "dependencies", "frontends", "assemble", "verify"))
+    parser.add_argument("step", choices=("tools", "dependencies", "frontends", "assemble", "verify", "claude_code"))
+    parser.add_argument("argument", nargs="?", default="")
     args = parser.parse_args()
     sys.path.insert(0, str(SOURCE))
-    globals()[args.step]()
+    if args.step == "claude_code":
+        claude_code(args.argument)
+    else:
+        globals()[args.step]()

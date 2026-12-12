@@ -122,7 +122,7 @@ ElevenLabs sends it as `Authorization: Bearer <API_SERVER_KEY>`, which the proxy
 
 Selectable from the setup wizard's dropdown:
 
-ChatGPT (OAuth), OpenRouter, Anthropic (Claude), Google AI Studio, xAI (API key **or** SuperGrok OAuth), DeepSeek, Qwen Cloud (DashScope), GLM / Z.AI, Kimi, MiniMax (global **and** China), NVIDIA NIM, Fireworks AI, NovitaAI, Atlas Cloud, Arcee AI, Step Plan, GMI Cloud, Hugging Face, OpenCode Zen, OpenCode Go, Kilo Code, Ollama Cloud, Actual Computer, AWS Bedrock, Azure Foundry, **9Router**, **OmniRoute**, and any OpenAI-compatible **Custom Endpoint**.
+ChatGPT (OAuth), Claude Code (subscription), OpenRouter, Anthropic (Claude), Google AI Studio, xAI (API key **or** SuperGrok OAuth), DeepSeek, Qwen Cloud (DashScope), GLM / Z.AI, Kimi, MiniMax (global **and** China), NVIDIA NIM, Fireworks AI, NovitaAI, Atlas Cloud, Arcee AI, Step Plan, GMI Cloud, Hugging Face, OpenCode Zen, OpenCode Go, Kilo Code, Ollama Cloud, Actual Computer, AWS Bedrock, Azure Foundry, **9Router**, **OmniRoute**, and any OpenAI-compatible **Custom Endpoint**.
 
 9Router and OmniRoute are separately deployed routing gateways, not services bundled into this image. Select either one in the setup wizard and enter the gateway's reachable OpenAI-compatible `/v1` URL, its endpoint API key, and a model or combo name. Both can remain configured at the same time; OmniRoute defaults the model field to its `auto` smart-routing alias.
 
@@ -139,6 +139,26 @@ Hermes owns token storage and refresh under `/data/.hermes/auth.json`. Keep the 
 Setup manages the default profile. For named profiles and advanced credential pools, use **Hermes Dashboard → Keys**. **Disconnect** removes all saved Codex authorizations in the default profile, including its pool; named profiles borrowing that login must reconnect. Hermes briefly stops to clear in-memory credentials. If ChatGPT is the default provider, the gateway stays stopped until you reconnect or choose another provider. Chats, files, other API keys and independent named-profile credentials are kept.
 
 Models selected in the native dashboard are preserved across gateway restarts and unrelated setup saves. If Setup reports that settings changed, reload the page before saving to avoid replacing newer configuration.
+
+## Claude Code (subscription)
+
+Runs Hermes on your own Claude Pro, Max or Ultra plan instead of an Anthropic API key, through Nous Research's official but **experimental** [`claude-subscription-directsdk`](https://github.com/NousResearch/hermes-official-plugins/tree/main/claude-subscription-directsdk) plugin. The plugin starts the unmodified Claude Code CLI for each model call; Hermes keeps its own tools, approvals and memory. The image includes the CLI (pinned by `CLAUDE_CODE_VERSION` in the Dockerfile).
+
+1. In `/setup`, choose **Claude Code (subscription)** and click **Install plugin**. It is installed from Hermes' reviewed plugin catalog onto your volume.
+2. Sign in to Claude Code yourself, in a shell on the service. From your computer, with the [Railway CLI](https://docs.railway.com/guides/cli) linked to the service:
+   ```bash
+   railway ssh
+   claude auth login
+   ```
+   Open the link it prints, approve, and paste the code back. The login is stored by Claude Code under `/data/.claude` on your volume. Setup only asks the CLI whether a login exists; it never reads, copies or stores it, and never shows your account's email.
+3. Back in `/setup`, click **Check again**, pick a model (`sonnet`, `opus`, `haiku` or `fable`) and click **Use Claude plan & restart**.
+
+Things to know before relying on it:
+
+- **Billing.** Usage counts against your plan at Anthropic's Agent SDK rate, which drains the 5-hour window faster than interactive Claude Code. Anthropic can bill requests to paid extra usage instead of your plan, and `fable` and `opus` draw usage credits on some plans. To refuse paid requests instead of sending them, run `hermes config set plugins.entries.claude-subscription-directsdk-experimental.settings.extra_usage stop` in the shell and keep extra usage off in your Claude account.
+- **Terms.** Anthropic's plan limits assume ordinary individual use of Claude Code and the Agent SDK. Use only your own account, one person per plan, and do not copy a login or a `claude setup-token` token between services: sign in on each one. Anthropic can change how this usage is treated without notice, so keep an API-key provider configured as a fallback for anything that must stay up.
+- **One sign-in per service.** Each Railway service has its own volume, so each needs its own `claude auth login`. An Anthropic API key saved in Setup is not used by this provider and does not conflict with it.
+- **Switching away.** Choose any other provider in `/setup` and save. `claude auth logout` in the shell removes the login.
 
 ## Supported Channels
 

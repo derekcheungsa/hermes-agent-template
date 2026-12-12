@@ -1663,6 +1663,162 @@ def _codex_connected(*, allow_access_only: bool = False) -> bool:
         return False
 
 
+# ── Claude Code (subscription) ───────────────────────────────────────────────
+# Nous' official `claude-subscription-directsdk` plugin runs Hermes turns through
+# the unmodified Claude Code CLI on the owner's own Claude plan. The plugin has
+# no credentials: the owner signs in with `claude auth login` in a container
+# shell, and the login lives in /data/.claude (HOME is the volume). This server
+# never reads, copies or stores that login; it only asks the CLI whether one
+# exists. The CLI is baked into the image (Dockerfile, CLAUDE_CODE_VERSION); the
+# plugin is installed onto the volume from Hermes' reviewed catalog on request.
+CLAUDE_SUB_PROVIDER = "claude-subscription-directsdk-experimental"
+CLAUDE_SUB_PLUGIN = "claude-subscription-directsdk"
+# The plugin's own aliases; each follows the newest model of its family.
+CLAUDE_SUB_MODELS = ("sonnet", "opus", "haiku", "fable")
+CLAUDE_SUB_MODEL_ENV = "_MODEL_CLAUDE_SUBSCRIPTION"
+_CLAUDE_SUB_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,79}")
+_CLAUDE_SUB_MANIFEST_RE = re.compile(
+    rf"^name:\s*[\"']?{re.escape(CLAUDE_SUB_PROVIDER)}[\"']?\s*$", re.M)
+# Routing left behind by a custom endpoint would send Claude turns elsewhere.
+_MODEL_ROUTING_KEYS = ("base_url", "api_key", "api_mode", "key_env", "api_key_env")
+_claude_cli_version: tuple[str, str] | None = None
+_claude_install_lock = asyncio.Lock()
+
+
+def _claude_cli() -> str:
+    """Path of the Claude Code CLI the plugin will start, or ""."""
+    override = os.environ.get("CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND", "").strip()
+    if override:
+        return override if os.access(override, os.X_OK) else ""
+    return shutil.which("claude") or ""
+
+
+def _claude_plugin_present() -> bool:
+    root = Path(HERMES_HOME) / "plugins"
+    try:
+        manifests = [*root.glob("*/plugin.yaml"), *root.glob("*/*/plugin.yaml")]
+    except OSError:
+        return False
+    for manifest in manifests:
+        try:
+            if (manifest.is_file() and (manifest.parent / "__init__.py").is_file()
+                    and _CLAUDE_SUB_MANIFEST_RE.search(manifest.read_text(encoding="utf-8", errors="replace")[:4096])):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _claude_cli_env() -> dict[str, str]:
+    """Environment for the CLI's own local checks: no provider API keys.
+
+    An inherited ANTHROPIC_API_KEY would make `claude auth status` report the
+    key instead of the plan login. The login directory follows the plugin's
+    order: its own variable, then CLAUDE_CONFIG_DIR, then the CLI default.
+    """
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR",
+                                      "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
+           if os.environ.get(k)}
+    try:
+        saved = read_env(ENV_FILE)
+    except Exception:
+        saved = {}
+
+    def setting(key: str) -> str:
+        return (saved.get(key) or os.environ.get(key) or "").strip()
+
+    config_dir = setting("CLAUDE_SUBSCRIPTION_DIRECTSDK_CONFIG_DIR") or setting("CLAUDE_CONFIG_DIR")
+    if config_dir:
+        env["CLAUDE_CONFIG_DIR"] = config_dir
+    if token := setting("CLAUDE_CODE_OAUTH_TOKEN"):
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    # Without USER a signed-in CLI reports itself signed out under a supervisor.
+    try:
+        import pwd
+        user = pwd.getpwuid(os.getuid()).pw_name
+    except Exception:
+        user = "root"
+    env.update(USER=user, LOGNAME=user, DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1",
+               DISABLE_ERROR_REPORTING="1")
+    return env
+
+
+def _claude_status() -> dict:
+    """What the Claude subscription route still needs. Sends no model request."""
+    import subprocess
+
+    global _claude_cli_version
+    cli = _claude_cli()
+    status = {"provider": CLAUDE_SUB_PROVIDER, "cli": bool(cli), "cli_version": "",
+              "plugin": _claude_plugin_present(), "logged_in": False, "plan": "",
+              "auth_method": "", "models": list(CLAUDE_SUB_MODELS)}
+    if not cli:
+        return status
+    env = _claude_cli_env()
+
+    def run(*args: str):
+        return subprocess.run([cli, *args], capture_output=True, text=True, timeout=25, env=env,
+                              stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir())
+
+    if _claude_cli_version is None or _claude_cli_version[0] != cli:
+        try:
+            version = run("--version").stdout.strip().split()
+        except (OSError, subprocess.SubprocessError):
+            version = []
+        if version:
+            _claude_cli_version = (cli, version[0])
+    if _claude_cli_version is not None:
+        status["cli_version"] = _claude_cli_version[1]
+    try:
+        result = run("auth", "status")
+    except (OSError, subprocess.SubprocessError):
+        return status
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        # Never pass the account's email or organization on to the browser.
+        status["logged_in"] = data.get("loggedIn") is True
+        if status["logged_in"]:
+            for field, key in (("plan", "subscriptionType"), ("auth_method", "authMethod")):
+                if isinstance(data.get(key), str):
+                    status[field] = data[key][:40]
+    else:
+        status["logged_in"] = result.returncode == 0
+    return status
+
+
+def _apply_claude_subscription_config(model: str) -> None:
+    """Point config.yaml at the Claude subscription provider with *model*."""
+    config_path = Path(HERMES_HOME) / "config.yaml"
+    merged = dict(_read_config_for_write(config_path))
+    merged_model = dict(merged.get("model") if isinstance(merged.get("model"), dict) else {})
+    for key in _MODEL_ROUTING_KEYS:
+        merged_model.pop(key, None)
+    merged_model["default"] = model
+    merged_model["provider"] = CLAUDE_SUB_PROVIDER
+    merged["model"] = merged_model
+
+    merged_terminal = dict(merged.get("terminal") if isinstance(merged.get("terminal"), dict) else {})
+    merged_terminal.setdefault("backend", "local")
+    merged_terminal.setdefault("timeout", 60)
+    merged_terminal.setdefault("cwd", "/tmp")
+    merged["terminal"] = merged_terminal
+
+    merged_agent = dict(merged.get("agent") if isinstance(merged.get("agent"), dict) else {})
+    merged_agent.setdefault("max_iterations", 50)
+    merged["agent"] = merged_agent
+    _apply_browser_policy(merged, read_env(ENV_FILE))
+    merged["data_dir"] = HERMES_HOME
+    _write_config_atomic(config_path, merged)
+
+    env = read_env(ENV_FILE)
+    env["LLM_MODEL"] = model
+    env[CLAUDE_SUB_MODEL_ENV] = model
+    write_env(ENV_FILE, env)
+
+
 def is_config_complete(data: dict[str, str] | None = None) -> bool:
     """Single source of truth for 'ready to run the gateway'.
 
@@ -1679,6 +1835,10 @@ def is_config_complete(data: dict[str, str] | None = None) -> bool:
         return bool(model) and _codex_connected(allow_access_only=True)
     if provider == "xai-oauth":
         return has_model and _has_xai_oauth_tokens()
+    if provider == CLAUDE_SUB_PROVIDER:
+        # Cheap file checks only: this runs on every page load and at boot. A
+        # missing sign-in surfaces as the plugin's own login error on a turn.
+        return bool(model) and bool(_claude_cli()) and _claude_plugin_present()
     has_provider = any(
         _router_provider_is_configured(data, k) if k in MANAGED_ROUTER_PROVIDERS else bool(data.get(k))
         for k in PROVIDER_KEYS
@@ -3020,6 +3180,85 @@ async def api_config_get(request: Request):
     return JSONResponse({"vars": mask(data), "defs": defs, "config_revision": revision,
                          "config_complete": is_config_complete(data),
                          "model_config": {"model": model, "provider": provider}})
+
+
+async def api_claude_subscription_status(request: Request) -> Response:
+    """GET /setup/api/claude-subscription — CLI, plugin and sign-in state."""
+    if err := guard(request): return err
+    status = await asyncio.to_thread(_claude_status)
+    try:
+        model, provider = configured_model()
+    except ValueError:
+        model, provider = "", ""
+    status["selected"] = provider == CLAUDE_SUB_PROVIDER
+    status["model"] = model if status["selected"] else read_env(ENV_FILE).get(CLAUDE_SUB_MODEL_ENV, "")
+    return JSONResponse(status)
+
+
+async def api_claude_subscription_install(request: Request) -> Response:
+    """POST /setup/api/claude-subscription/install — add the plugin from Hermes' catalog.
+
+    The catalog install is the reviewed, pinned revision that matches this
+    Hermes release. `--no-enable` answers the only prompt: a model-provider
+    plugin is discovered by kind and needs no plugins.enabled entry.
+    """
+    if err := guard(request): return err
+    if preparation["state"] != "ready":
+        return JSONResponse({"error": "Hermes is still preparing. Wait for it to finish, then retry."}, status_code=409)
+    if not _claude_cli():
+        return JSONResponse({"error": "The Claude Code CLI is not in this image. Redeploy the service to get the current image."}, status_code=409)
+    async with _claude_install_lock:
+        if not await asyncio.to_thread(_claude_plugin_present):
+            rc, output = await _run_hermes_cli("plugins", "install", CLAUDE_SUB_PLUGIN, "--no-enable", timeout=300)
+            if not await asyncio.to_thread(_claude_plugin_present):
+                lines = [line.strip() for line in output.splitlines() if line.strip()]
+                print(f"[claude-subscription] plugin install failed rc={rc}: {' | '.join(lines[-8:])}", flush=True)
+                return JSONResponse({"error": "Hermes could not install the plugin: "
+                                              + (lines[-1][:300] if lines else f"exit code {rc}")}, status_code=502)
+            print("[claude-subscription] plugin installed", flush=True)
+    return JSONResponse({"ok": True, **await asyncio.to_thread(_claude_status)})
+
+
+async def api_claude_subscription_select(request: Request) -> Response:
+    """POST /setup/api/claude-subscription/select — make it the active provider."""
+    if err := guard(request): return err
+    async with lifecycle_lock:
+        if err := guard(request): return err
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+        model = str(body.get("model", "") if isinstance(body, dict) else "").strip()
+        if not _CLAUDE_SUB_MODEL_RE.fullmatch(model):
+            return JSONResponse({"error": "Choose a Claude model."}, status_code=400)
+        if preparation["state"] != "ready":
+            return JSONResponse({"error": "Hermes is still preparing. Wait for it to finish, then retry."}, status_code=409)
+        status = await asyncio.to_thread(_claude_status)
+        for ready, message in (
+                (status["cli"], "The Claude Code CLI is not in this image. Redeploy the service to get the current image."),
+                (status["plugin"], "Install the Claude subscription plugin first."),
+                (status["logged_in"], "Sign in first: run `claude auth login` in a shell on this service.")):
+            if not ready:
+                return JSONResponse({"error": message}, status_code=409)
+        config_path = Path(HERMES_HOME) / "config.yaml"
+        async with cfg_lock:
+            previous_env = _file_snapshot(ENV_FILE)
+            previous_config = _file_snapshot(config_path)
+            try:
+                await asyncio.to_thread(_apply_claude_subscription_config, model)
+            except Exception as exc:
+                # config.yaml and .env are separate files: never leave one changed.
+                _restore_file_snapshot(config_path, previous_config)
+                _restore_file_snapshot(ENV_FILE, previous_env)
+                print(f"[claude-subscription] select failed: {exc!r}", flush=True)
+                return JSONResponse({"error": "Could not save the provider. Existing settings were kept."}, status_code=500)
+        print(f"[claude-subscription] provider selected, model={model!r}", flush=True)
+        gateway_started = await gw.restart()
+        dashboard_started = await dash.restart()
+        response = {"ok": True, "config_revision": config_revision(), "config_complete": is_config_complete()}
+        if gateway_started is False or dashboard_started is False:
+            response["warning"] = "Saved, but Hermes could not restart. Check Logs and deployment logs."
+        return JSONResponse(response)
 
 
 async def api_config_put(request: Request):
@@ -5927,6 +6166,9 @@ routes = [
     Route("/setup/api/oauth/codex/start",       api_oauth_codex_start, methods=["POST"]),
     Route("/setup/api/oauth/codex/cancel",      api_oauth_codex_cancel, methods=["POST"]),
     Route("/setup/api/oauth/codex/models",      api_oauth_codex_models),
+    Route("/setup/api/claude-subscription",         api_claude_subscription_status),
+    Route("/setup/api/claude-subscription/install", api_claude_subscription_install, methods=["POST"]),
+    Route("/setup/api/claude-subscription/select",  api_claude_subscription_select, methods=["POST"]),
     Route("/setup/api/backup/jobs",             api_backup_jobs_get, methods=["GET"]),
     Route("/setup/api/backup/jobs",             api_backup_jobs_start, methods=["POST"]),
     Route("/setup/api/backup/jobs/{job_id}",    api_backup_job_delete, methods=["DELETE"]),

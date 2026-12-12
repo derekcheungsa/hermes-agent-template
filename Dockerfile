@@ -96,6 +96,18 @@ RUN python3 /app/template_helpers/build_hermes_image.py frontends && \
     rm -rf /root/.cache /root/.hermes /root/.npm /root/.local/share/pnpm /root/.local/state/pnpm && \
     find /opt/hermes/uv-cache ! -type l -perm -0002 -exec chmod o-w {} +
 
+# Claude Code CLI for the optional "Claude Code (subscription)" provider (Nous'
+# claude-subscription-directsdk plugin). The plugin has no credentials of its
+# own: it starts this unmodified CLI, which the owner signs in to themselves
+# with `claude auth login`. Pinned so the image is reproducible; the plugin
+# needs 2.1.321+ for Fable 5.2. Installed outside /data (the volume hides
+# anything baked there) and linked onto PATH, where the plugin looks first.
+# The CLI must not replace itself at runtime: the image owns its version.
+ARG CLAUDE_CODE_VERSION=2.1.332
+ENV DISABLE_AUTOUPDATER=1
+RUN python3 /app/template_helpers/build_hermes_image.py claude_code "${CLAUDE_CODE_VERSION}" && \
+    rm -rf /root/.npm /root/.claude /root/.claude.json
+
 # The admin server uses only the image-owned wrapper/base environment. PM may
 # select new application generations without changing its dependency imports.
 ENV PATH="/opt/hermes/bin:/opt/hermes/wrapper-venv/bin:${PATH}" \

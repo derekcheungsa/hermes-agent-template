@@ -1283,7 +1283,7 @@
             </div>
           </template>
 
-          <div class="field-gap" x-show="selectedProvider && providerMap[selectedProvider]?.isOauth !== 'codex'">
+          <div class="field-gap" x-show="selectedProvider && !['codex', 'claude'].includes(providerMap[selectedProvider]?.isOauth)">
             <label class="field-label">LLM Model</label>
             <select x-show="modelChoices.length" x-cloak aria-label="Pick a suggested model" style="margin-bottom:8px;"
                     @change="if ($event.target.value) vars.LLM_MODEL = pickedModel = $event.target.value; $event.target.value = ''">
@@ -1345,6 +1345,42 @@
             <p class="hint warn" x-show="codex.modelsError" x-text="codex.modelsError" role="alert"></p>
             <div class="codex-actions"><button class="btn" @click="loadCodexModels()" :disabled="codex.modelsLoading">Reload model list</button></div>
           </div>
+        </div>
+
+        <!-- Claude Code (subscription): Nous' claude-subscription-directsdk plugin -->
+        <div class="card codex-setup" x-show="selectedProvider === 'Claude Code (subscription)'" x-cloak>
+          <h3>Claude Code (subscription)</h3>
+          <p class="hint">Runs Hermes on your own Claude Pro, Max or Ultra plan through the official Claude Code CLI, using Nous Research's experimental <code>claude-subscription-directsdk</code> plugin. No Anthropic API key is used. You sign in to Claude Code yourself; this page never sees or stores your login.</p>
+          <div aria-live="polite">
+            <p class="hint" x-show="claude.loading && !claude.loaded">Checking…</p>
+            <div x-show="claude.loaded">
+              <p class="hint"><span x-text="claude.cli ? '✓' : '✗'"></span> Claude Code CLI <span x-show="claude.cli_version" x-text="claude.cli_version"></span><span x-show="!claude.cli"> is not in this image. Redeploy the service to get the current image.</span></p>
+              <p class="hint"><span x-text="claude.plugin ? '✓' : '✗'"></span> Hermes plugin <span x-text="claude.plugin ? 'installed' : 'not installed'"></span></p>
+              <p class="hint"><span x-text="claude.logged_in ? '✓' : '✗'"></span> <span x-text="claude.logged_in ? ('Signed in' + (claude.plan ? ' · ' + claude.plan + ' plan' : '')) : 'Not signed in'"></span></p>
+            </div>
+          </div>
+          <p class="hint warn" x-show="claude.error" x-text="claude.error" role="alert"></p>
+          <div class="codex-actions" x-show="claude.loaded && claude.cli && !claude.plugin">
+            <button class="btn primary" @click="installClaudePlugin()" :disabled="claude.busy" x-text="claude.busy ? 'Installing…' : 'Install plugin'"></button>
+          </div>
+          <div x-show="claude.loaded && claude.cli && !claude.logged_in">
+            <p class="hint">To sign in, open a shell on this service (from your computer: <code>railway ssh</code>, with the Railway CLI linked to this service) and run:</p>
+            <p class="hint"><code>claude auth login</code></p>
+            <p class="hint">Open the link it prints, approve, and paste the code back into the shell. The login is kept on this service's volume, so it survives redeploys.</p>
+            <div class="codex-actions"><button class="btn" @click="loadClaude()" :disabled="claude.loading" x-text="claude.loading ? 'Checking…' : 'Check again'"></button></div>
+          </div>
+          <div class="codex-model" x-show="claude.loaded && claude.cli && claude.plugin && claude.logged_in">
+            <label class="field-label" for="claude-model">Claude model</label>
+            <div class="codex-model-row">
+              <select id="claude-model" x-model="claude.pick" :disabled="claude.busy">
+                <template x-for="model in claude.models" :key="model"><option :value="model" x-text="model"></option></template>
+              </select>
+              <button class="btn primary" @click="useClaude()" :disabled="claude.busy || (claude.selected && claude.model === claude.pick)"
+                      x-text="claude.busy ? 'Saving…' : (claude.selected && claude.model === claude.pick ? 'In use' : 'Use Claude plan & restart')"></button>
+            </div>
+            <p class="hint">Each name follows the newest model of its family. On some plans <code>fable</code> and <code>opus</code> draw from paid usage credits.</p>
+          </div>
+          <p class="hint">Usage counts against your plan at the Agent SDK rate, and Anthropic may bill some requests to paid extra usage. To refuse those instead, run <code>hermes config set plugins.entries.claude-subscription-directsdk-experimental.settings.extra_usage stop</code> in the shell. Plan limits assume ordinary individual use: one person, one plan.</p>
         </div>
 
         <!-- xAI Grok SuperGrok OAuth — shown when xAI provider is selected -->
@@ -2654,9 +2690,13 @@ function app() {
       },
       'Custom Endpoint':      { key: 'CUSTOM_PROVIDER_API_KEY',modelKey: '_MODEL_CUSTOM_PROVIDER_API_KEY',placeholder: '',         isCustom: true },
       'xAI Grok (SuperGrok)': { key: null,                     modelKey: '_MODEL_XAI_OAUTH',              isOauth: 'xai' },
+      // No modelKey: the Claude card owns its model, so a general Save can
+      // never write a Claude alias under another provider.
+      'Claude Code (subscription)': { key: null,               modelKey: null,                            isOauth: 'claude' },
     },
 
     xai: { loading: false, userCode: '', verificationUri: '', status: 'none', error: '' },
+    claude: { loaded: false, loading: false, busy: false, error: '', cli: false, cli_version: '', plugin: false, logged_in: false, plan: '', auth_method: '', selected: false, model: '', pick: 'sonnet', models: ['sonnet', 'opus', 'haiku', 'fable'] },
     codex: { connected: false, status: 'not_connected', busy: false, error: '', models: [], confirmedModel: '', modelsLoading: false, modelsError: '', timer: null, sequence: 0 },
 
     selectedProvider: '',
@@ -2677,6 +2717,8 @@ function app() {
       for (const [name, p] of Object.entries(this.providerMap)) {
         if (p.isOauth === 'codex') {
           if (this.codex.connected) list.push({ providerKey: name, name, model: this.codex.confirmedModel || this.vars._MODEL_OPENAI_CODEX || '', isOauth: true });
+        } else if (p.isOauth === 'claude') {
+          if (this.claude.selected) list.push({ providerKey: name, name, model: this.claude.model || '', isOauth: true });
         } else if (p.isOauth === 'xai') {
           if (this.xai.status === 'authorized') {
             list.push({ providerKey: name, name, model: this.vars['_MODEL_XAI_OAUTH'] || '', isOauth: true });
@@ -2765,6 +2807,7 @@ function app() {
         this.loadCodexStatus();
         if (this.codex.connected) this.loadCodexModels();
       }
+      if (p.isOauth === 'claude') this.loadClaude();
       // Reset xAI flow state if switching away (unless already fully authorized).
       if (p.isOauth !== 'xai' && this.xai.status !== 'authorized') {
         this.xai.status = 'none';
@@ -2778,6 +2821,10 @@ function app() {
       const p = this.providerMap[providerKey];
       if (!p) return;
       if (p.isOauth === 'codex') { await this.disconnectCodex(); return; }
+      if (p.isOauth === 'claude') {
+        this.notify('To stop using your Claude plan, choose another provider and save. To sign out, run "claude auth logout" in a shell on this service.', false);
+        return;
+      }
       if (!confirm(`Remove ${providerKey} provider?`)) return;
       if (p.isOauth === 'xai') {
         await fetch('/setup/api/oauth/xai', { method: 'DELETE' });
@@ -2913,6 +2960,57 @@ function app() {
       this.notify(this.codex.connected ? 'Request closed. ChatGPT is connected; use Disconnect to remove saved authorization.' : 'Authorization request closed', true);
     },
 
+    async loadClaude() {
+      if (this.claude.loading) return;
+      this.claude.loading = true;
+      try {
+        const r = await fetch('/setup/api/claude-subscription');
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw Error(d.error || (r.status === 401 ? 'Your admin session expired. Sign in again.' : 'Could not check Claude Code.'));
+        for (const key of ['cli', 'cli_version', 'plugin', 'logged_in', 'plan', 'auth_method', 'selected', 'model']) this.claude[key] = d[key] ?? this.claude[key];
+        if (Array.isArray(d.models) && d.models.length) this.claude.models = d.models;
+        if (d.model && !this.claude.models.includes(d.model)) this.claude.models = [...this.claude.models, d.model];
+        if (d.model && !this.claude.loaded) this.claude.pick = d.model;
+        this.claude.loaded = true;
+        this.claude.error = '';
+      } catch (e) { this.claude.error = e.message; }
+      this.claude.loading = false;
+    },
+
+    async claudeAction(path, body, failure) {
+      if (this.claude.busy) return null;
+      this.claude.busy = true;
+      this.claude.error = '';
+      let result = null;
+      try {
+        const r = await fetch('/setup/api/claude-subscription/' + path, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw Error(d.error || failure);
+        result = d;
+      } catch (e) { this.claude.error = e.message || failure; }
+      this.claude.busy = false;
+      return result;
+    },
+
+    async installClaudePlugin() {
+      const d = await this.claudeAction('install', {}, 'The plugin could not be installed.');
+      if (!d) return;
+      await this.loadClaude();
+      this.notify('Claude subscription plugin installed', true);
+    },
+
+    async useClaude() {
+      const model = this.claude.pick;
+      const d = await this.claudeAction('select', { model }, 'Could not switch to your Claude plan.');
+      if (!d) return;
+      this.notify(d.warning ? `Saved, but: ${d.warning}` : `Hermes now runs on your Claude plan (${model})`, !d.warning);
+      this.selectedProvider = '';
+      await this.loadConfig();
+      await this.loadClaude();
+    },
+
     async disconnectCodex() {
       if (this.codex.busy || !confirm('Disconnect all saved ChatGPT/Codex accounts for the default profile? Hermes will pause while credentials are removed. Named profiles using these credentials will need to reconnect. Chats, files and other API keys are kept.')) return;
       ++this.codex.sequence;
@@ -3029,6 +3127,9 @@ function app() {
           this.configRevision = d.config_revision;
           this.modelProvider = d.model_config?.provider || '';
           this.codex.confirmedModel = this.modelProvider === 'openai-codex' ? d.model_config.model : '';
+          // Drives the Configured Providers row without starting the Claude CLI on every load.
+          this.claude.selected = this.modelProvider === 'claude-subscription-directsdk-experimental';
+          if (this.claude.selected) this.claude.model = this.claude.pick = d.model_config.model;
           // Before setup, config.yaml only holds Hermes' sample model: don't pre-fill it.
           if (d.model_config?.model && (d.config_complete || !['', 'auto'].includes(this.modelProvider))) this.vars.LLM_MODEL = d.model_config.model;
           if (d.model_config?.provider === 'openai-codex') this.vars._MODEL_OPENAI_CODEX = d.model_config.model;
@@ -3063,6 +3164,11 @@ function app() {
       const p = this.selectedProvider ? this.providerMap[this.selectedProvider] : null;
       if (p?.isOauth === 'codex' && (this.codex.busy || this.codex.status !== 'connected' || !this.codex.models.includes(this.vars.LLM_MODEL))) {
         this.notify('Complete ChatGPT authorization and choose a listed model before saving.', false);
+        this.saving = false;
+        return;
+      }
+      if (p?.isOauth === 'claude') {
+        this.notify('Use the button in the Claude Code card to switch to your Claude plan.', false);
         this.saving = false;
         return;
       }
