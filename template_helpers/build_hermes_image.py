@@ -316,7 +316,21 @@ def claude_code(version: str) -> None:
                     # one's postinstall puts Anthropic's binary in place of a stub.
                     "--allow-scripts=@anthropic-ai/claude-code",
                     f"@anthropic-ai/claude-code@{version}"], cwd="/", check=True)
-    Path("/usr/local/bin/claude").symlink_to(prefix / "bin/claude")
+    # A launcher, not a link: `railway ssh` and the dashboard console start with
+    # HOME=/root, which a redeploy erases and Hermes never reads. The service
+    # itself runs with HOME=/data, so a login made in a shell must land there
+    # too. Hermes' own calls already have HOME=/data and pass straight through.
+    launcher = Path("/usr/local/bin/claude")
+    launcher.write_text(
+        "#!/bin/sh\n"
+        "# Keep Claude Code's login on the volume, where the service looks for it.\n"
+        'if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ -d /data ] && [ -w /data ]; then\n'
+        "    HOME=/data\n"
+        "    export HOME\n"
+        "fi\n"
+        f'exec {prefix}/bin/claude "$@"\n',
+        encoding="utf-8", newline="\n")
+    launcher.chmod(0o755)
     reported = subprocess.check_output(["/usr/local/bin/claude", "--version"], cwd="/", text=True).strip()
     if not reported.startswith(version):
         raise RuntimeError(f"Claude Code reports {reported!r}, expected {version}")
