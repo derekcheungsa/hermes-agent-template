@@ -312,6 +312,9 @@ def claude_code(version: str) -> None:
         raise RuntimeError("claude_code needs a pinned version")
     prefix = Path("/opt/claude-code")
     subprocess.run(["npm", "install", "--global", "--prefix", str(prefix), "--no-fund", "--no-audit",
+                    # npm 12 runs no install script unless the package is named here; this
+                    # one's postinstall puts Anthropic's binary in place of a stub.
+                    "--allow-scripts=@anthropic-ai/claude-code",
                     f"@anthropic-ai/claude-code@{version}"], cwd="/", check=True)
     Path("/usr/local/bin/claude").symlink_to(prefix / "bin/claude")
     reported = subprocess.check_output(["/usr/local/bin/claude", "--version"], cwd="/", text=True).strip()
