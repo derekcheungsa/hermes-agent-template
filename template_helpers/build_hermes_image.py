@@ -19,8 +19,12 @@ WRAPPER = PAYLOAD / "wrapper-venv"
 # FAL image request builds a PM generation on /data (~90 s); without documents
 # the bundled microsoft-office skill installs python-docx/pptx/openpyxl on first
 # use, because it checks the main interpreter before installing.
+# firecrawl and parallel-web back the Firecrawl and Parallel keys Setup offers.
+# The gateway boots from this sealed environment only, so a package Hermes
+# installs on first use lands in a /data generation it never loads: every
+# web_search and web_extract call then fails over to the keyless free tier.
 EXTRAS = ("all", "messaging", "tts-premium", "bedrock", "anthropic", "edge-tts", "vision",
-          "fal", "documents")
+          "fal", "documents", "firecrawl", "parallel-web")
 
 TEMPLATE_IMPORTS = (
     ("agent.memory_provider", ("is_core_memory_provider",)),

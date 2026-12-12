@@ -540,6 +540,8 @@ class ReleasePinTests(unittest.TestCase):
         self.assertIn("symlinks=False", helper)  # pnpm links typescript into a deleted store
         self.assertNotIn("from hermes_state_repair", helper)
         self.assertIn('"fal", "documents"', helper)
+        # Setup offers these keys; the gateway cannot load a package installed after the build.
+        self.assertIn('"firecrawl", "parallel-web"', helper)
         self.assertNotIn("npm_config_install_links", (ROOT / "Dockerfile").read_text(encoding="utf-8"))
 
     def test_dockerfile_pins_fixed_sqlite_runtime(self):

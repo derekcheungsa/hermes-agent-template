@@ -11,6 +11,14 @@ release.
 
 ---
 
+## release/v0.23.4/3 — December 12, 2026
+**Hermes v0.23.4 · minor (template-only)**
+
+### Bug fixes
+- **Firecrawl and Parallel keys now take effect.** Saving `FIRECRAWL_API_KEY` or `PARALLEL_API_KEY` used to change nothing: Hermes needs a client package for each, the image did not include them, and the bot cannot load a package installed after the image is built. Every web search and page read fell back to the free keyless tier with a "restart Hermes to activate it" note. The image now includes both packages. Redeploy to pick it up; no settings change.
+
+---
+
 ## release/v0.23.4/2 — December 12, 2026
 **Hermes v0.23.4 · minor (template-only)**
 
